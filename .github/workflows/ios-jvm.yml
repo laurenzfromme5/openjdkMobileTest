@@ -57,7 +57,7 @@ jobs:
           java-version: '26'
           distribution: 'temurin'
 
-      - name: Clone OpenJDK/mobile
+      - name: Clone OpenJDK/mobile and patch for iOS
         env:
           MOBILE_REPO: ${{ inputs.mobile_repo }}
           MOBILE_REF: ${{ inputs.mobile_ref }}
@@ -68,6 +68,28 @@ jobs:
           git checkout --force FETCH_HEAD
           git log -1 --oneline
           curl -fsSL "$SYMBOL_KEEPER_URL" -o src/hotspot/os/bsd/symbol_keeper.cpp
+          sed -i '' '/fchmodatNoFollowSupported0/d' src/hotspot/os/bsd/symbol_keeper.cpp
+          if grep -q 'fchmodatNoFollowSupported0' src/hotspot/os/bsd/symbol_keeper.cpp; then
+            echo "::error::symbol_keeper.cpp enthaelt weiterhin das nicht existente JNI-Symbol" >&2
+            exit 1
+          fi
+          cat > src/hotspot/os_cpu/bsd_zero/os_bsd_zero_macos_wx.cpp <<'EOF'
+          #include "runtime/os.hpp"
+          #include "utilities/macros.hpp"
+
+          #ifdef MACOS_AARCH64
+
+          WXMode DefaultWXWriteMode;
+
+          THREAD_LOCAL bool os::_jit_exec_enabled;
+
+          void os::thread_wx_enable_write_impl() {}
+
+          #endif
+          EOF
+          grep -n -e thread_wx_enable_write_impl -e _jit_exec_enabled -e DefaultWXWriteMode \
+            src/hotspot/os_cpu/bsd_zero/os_bsd_zero.cpp \
+            src/hotspot/os_cpu/bsd_zero/os_bsd_zero_macos_wx.cpp
           mkdir -p ../support-device ../support-sim
 
       - name: Unpack iOS libffi
