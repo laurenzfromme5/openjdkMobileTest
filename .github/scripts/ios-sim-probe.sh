@@ -12,9 +12,13 @@ MIN_OS_MAJOR="${IOS_MIN_VERSION%%.*}"
 SIM_BUNDLE_ID="${SIM_BUNDLE_ID:-org.openjdk.mobile.probe}"
 SIM_UDID="${SIM_UDID:-}"
 LAUNCH_TIMEOUT="${LAUNCH_TIMEOUT:-300}"
+PROBE_JVM_OPTS="${PROBE_JVM_OPTS:-}"
+PROBE_MARKER="${PROBE_MARKER:-=== Probe beendet ===}"
+PROBE_DOC_LOG="${PROBE_DOC_LOG:-Documents/probe-stdout.log}"
 
 LIBSIM_A="$OUT_DIR/libsim.a"
 APP="$OUT_DIR/Probe.app"
+PROBE_LOG="$OUT_DIR/probe.log"
 
 find_one() {
   find "$SIM_SEARCH_ROOT" -type "$1" -name "$2" 2>/dev/null | head -1 || true
@@ -158,6 +162,69 @@ else
   echo "::warning::kein timeout-Programm gefunden, Start laeuft ohne Zeitlimit" >&2
 fi
 
+if [ -n "$PROBE_JVM_OPTS" ]; then
+  export SIMCTL_CHILD_PROBE_JVM_OPTS="$PROBE_JVM_OPTS"
+  echo "VM-Optionen der Sonde: $PROBE_JVM_OPTS"
+fi
+
+DATA_DIR=$(xcrun simctl get_app_container "$UDID" "$SIM_BUNDLE_ID" data 2>/dev/null || true)
+
+dump_diagnostics() {
+  local udid="${UDID:-booted}"
+  set +e
+  echo "::group::Simulator-Log (Prozess Probe)"
+  xcrun simctl spawn "$udid" log show --style compact --last 10m \
+    --predicate 'process == "Probe" or processImagePath CONTAINS "Probe"' 2>&1 | tail -n 200
+  echo "::endgroup::"
+  echo "::group::Crash-Reports auf dem Runner"
+  ls -1t "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | sed -n '1,15p'
+  for f in "$HOME"/Library/Logs/DiagnosticReports/Probe-*.ips; do
+    [ -e "$f" ] || continue
+    echo "--- $f"
+    sed -n '1,80p' "$f"
+  done
+  echo "::endgroup::"
+  if [ -n "$DATA_DIR" ] && [ -d "$DATA_DIR" ]; then
+    echo "::group::Crash-Reports und hs_err im Container"
+    find "$DATA_DIR/Library/Logs" -maxdepth 3 -type f 2>/dev/null | sed -n '1,20p'
+    find "$DATA_DIR" -maxdepth 3 -name 'hs_err_pid*.log' 2>/dev/null | while IFS= read -r f; do
+      echo "--- $f"
+      sed -n '1,80p' "$f"
+    done
+    echo "::endgroup::"
+  fi
+}
+
+set -E
+trap 'echo "::error::Sonden-Skript vor dem Erfolgs-Marker abgebrochen" >&2; dump_diagnostics' ERR
+
 echo "Start der Sonde auf dem Simulator (stdout landet im Log)"
-$TIMEOUT_CMD xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$SIM_BUNDLE_ID"
-echo "Sonde beendet"
+set +e
+$TIMEOUT_CMD xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$SIM_BUNDLE_ID" \
+  2>&1 | tee "$PROBE_LOG"
+LAUNCH_RC=${PIPESTATUS[0]}
+set -e
+echo "simctl launch exit-code: $LAUNCH_RC"
+
+DATA_DIR=$(xcrun simctl get_app_container "$UDID" "$SIM_BUNDLE_ID" data 2>/dev/null || true)
+echo "Daten-Container: ${DATA_DIR:-unbekannt}"
+
+MARKER_SOURCE="$PROBE_LOG"
+if [ -n "$DATA_DIR" ] && [ -f "$DATA_DIR/$PROBE_DOC_LOG" ]; then
+  echo "::group::Sonden-Stdout aus dem Documents-Ordner"
+  cat "$DATA_DIR/$PROBE_DOC_LOG"
+  echo "::endgroup::"
+  cp "$DATA_DIR/$PROBE_DOC_LOG" "$PROBE_LOG.stdout"
+  MARKER_SOURCE="$DATA_DIR/$PROBE_DOC_LOG"
+else
+  echo "::warning::keine $PROBE_DOC_LOG im Container: die Sonde hat die stdout-Umleitung nicht erreicht" >&2
+fi
+
+if grep -qF -- "$PROBE_MARKER" "$MARKER_SOURCE" 2>/dev/null; then
+  echo "Sonde beendet: Erfolgs-Marker '$PROBE_MARKER' gefunden ($MARKER_SOURCE)"
+  exit 0
+fi
+
+echo "::error::Sonde lief nicht durch: Erfolgs-Marker '$PROBE_MARKER' fehlt in $MARKER_SOURCE (launch exit=$LAUNCH_RC)"
+dump_diagnostics
+exit 1

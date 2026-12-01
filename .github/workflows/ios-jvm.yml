@@ -27,6 +27,10 @@ on:
         description: 'Run-ID eines frueheren Laufs, dessen Simulator-Artefakt wiederverwendet wird; leer = neu bauen'
         type: string
         default: ''
+      probe_jvm_opts:
+        description: 'Optionen fuer JNI_CreateJavaVM der Sonde, z.B. -Xlog:os+init=trace'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -291,10 +295,22 @@ jobs:
           LIBFFI_SIM_A: sim-build/libffi/libffi.a
           OUT_DIR: probe-out
           IOS_MIN_VERSION: ${{ env.IOS_MIN_VERSION }}
+          PROBE_JVM_OPTS: ${{ inputs.probe_jvm_opts }}
         run: bash .github/scripts/ios-sim-probe.sh
 
+      - name: Upload probe logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: probe-logs
+          if-no-files-found: warn
+          path: |
+            probe-out/probe.log
+            probe-out/probe.log.stdout
+            probe-out/Probe.app/Info.plist
+
       - name: Simulator diagnostics
-        if: failure()
+        if: always()
         run: |
           echo "::group::Runtimes"
           xcrun simctl list runtimes || true
@@ -304,6 +320,14 @@ jobs:
           echo "::endgroup::"
           echo "::group::Bundle-Inhalt"
           find probe-out -maxdepth 4 || true
+          echo "::endgroup::"
+          echo "::group::Crash-Reports"
+          ls -1t ~/Library/Logs/DiagnosticReports 2>/dev/null | sed -n '1,15p' || true
+          for f in ~/Library/Logs/DiagnosticReports/Probe-*.ips; do
+            [ -e "$f" ] || continue
+            echo "--- $f"
+            sed -n '1,80p' "$f"
+          done
           echo "::endgroup::"
           echo "::group::Systemlog"
           xcrun simctl spawn booted log show --style compact --last 5m \
