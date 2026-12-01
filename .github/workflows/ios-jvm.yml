@@ -94,9 +94,10 @@ jobs:
 
       - name: Unpack iOS libffi
         run: |
-          curl -fsSL -o libffi-ios.zip "$LIBFFI_DEVICE_URL"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o libffi-ios.zip "$LIBFFI_DEVICE_URL"
           unzip -q libffi-ios.zip -d support-device
           FFI_INC=$(dirname "$(find support-device -name ffi.h | head -1)")
+          test -f "$FFI_INC/ffi.h"
           echo "FFI_INC_DEVICE=$PWD/$FFI_INC" >> "$GITHUB_ENV"
           echo "FFI_LIB_DEVICE=$PWD/support-device" >> "$GITHUB_ENV"
 
@@ -119,11 +120,15 @@ jobs:
       - name: Unpack simulator libffi
         if: ${{ inputs.build_simulator }}
         run: |
-          curl -fsSL -o libffi-ios-sim.zip "$LIBFFI_SIM_URL"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o libffi-ios-sim.zip "$LIBFFI_SIM_URL"
           unzip -q libffi-ios-sim.zip -d support-sim
           FFI_INC=$(dirname "$(find support-sim -name ffi.h | head -1)")
+          test -f "$FFI_INC/ffi.h"
+          FFI_A=$(find support-sim -name 'libffi.a' | head -1)
+          test -n "$FFI_A"
           echo "FFI_INC_SIM=$PWD/$FFI_INC" >> "$GITHUB_ENV"
           echo "FFI_LIB_SIM=$PWD/support-sim" >> "$GITHUB_ENV"
+          echo "FFI_LIB_SIM_A=$PWD/$FFI_A" >> "$GITHUB_ENV"
 
       - name: Configure for iPhoneSimulator
         if: ${{ inputs.build_simulator }}
@@ -173,6 +178,9 @@ jobs:
           stage "$DEVICE_CONF" device
           if [ "$BUILD_SIMULATOR" = "true" ]; then
             stage "$SIM_CONF" sim
+            mkdir -p ../stage/sim/libffi
+            cp "$FFI_LIB_SIM_A" ../stage/sim/libffi/libffi.a
+            test -s ../stage/sim/libffi/libffi.a
           fi
           du -sh ../stage/*
 
@@ -242,21 +250,13 @@ jobs:
           find sim-build -name '*.a' -exec du -h {} +
           echo "::endgroup::"
 
-      - name: Unpack simulator libffi
-        run: |
-          curl -fsSL -o libffi-ios-sim.zip "$LIBFFI_SIM_URL"
-          unzip -q libffi-ios-sim.zip -d support-sim
-          LIBFFI_A=$(find support-sim -name 'libffi.a' | head -1)
-          test -n "$LIBFFI_A"
-          echo "libffi.a: $LIBFFI_A"
-          echo "LIBFFI_SIM_A=$PWD/$LIBFFI_A" >> "$GITHUB_ENV"
-
       - name: Run probe on the iOS simulator
         env:
           SIM_SEARCH_ROOT: sim-build
           PROBE_JAR: HelloWorld.jar
           LAUNCHER_SRC: .github/scripts/probe-launcher.m
           INFO_PLIST_SRC: .github/scripts/probe-Info.plist
+          LIBFFI_SIM_A: sim-build/libffi/libffi.a
           OUT_DIR: probe-out
           IOS_MIN_VERSION: ${{ env.IOS_MIN_VERSION }}
         run: bash .github/scripts/ios-sim-probe.sh
