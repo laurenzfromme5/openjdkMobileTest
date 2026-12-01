@@ -28,9 +28,13 @@ on:
         type: string
         default: ''
       probe_jvm_opts:
-        description: 'Optionen fuer JNI_CreateJavaVM der Sonde, z.B. -Xlog:os+init=trace'
+        description: 'Zusaetzliche VM-Optionen fuer die Sonde, z.B. -Xlog:os+init=trace (leer = keine)'
         type: string
         default: ''
+      ios_exec_as_write:
+        description: 'iOS: ausfuehrbaren Speicher nur schreibbar scharfstellen (ohne MAP_JIT verweigert arm64 die Kombination)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -76,6 +80,7 @@ jobs:
         env:
           MOBILE_REPO: ${{ inputs.mobile_repo }}
           MOBILE_REF: ${{ inputs.mobile_ref }}
+          IOS_EXEC_AS_WRITE: ${{ inputs.ios_exec_as_write }}
         run: |
           git clone --depth 1 --single-branch -- "$MOBILE_REPO" mobile
           cd mobile
@@ -111,6 +116,16 @@ jobs:
             exit 1
           fi
           grep -n -B2 -A6 'void ClassLoader::load_jimage_library' src/hotspot/share/classfile/classLoader.cpp
+          if [ "$IOS_EXEC_AS_WRITE" = "true" ]; then
+            perl -0777 -pi -e 's{(bool os::pd_commit_memory\(char\* addr, size_t size, bool exec\) \{\n)}{$1#ifdef __IOS__\n  exec = false;\n#endif\n}' src/hotspot/os/bsd/os_bsd.cpp
+            if ! grep -A4 'bool os::pd_commit_memory(char\* addr, size_t size, bool exec) {' src/hotspot/os/bsd/os_bsd.cpp | grep -q 'exec = false;'; then
+              echo "::error::os_bsd.cpp: Zielstelle fuer speicherbaren Code nicht gefunden; Patch nicht angewendet" >&2
+              exit 1
+            fi
+            grep -A4 'bool os::pd_commit_memory(char\* addr, size_t size, bool exec) {' src/hotspot/os/bsd/os_bsd.cpp
+          else
+            echo "Patch fuer speicherbaren Code ueberschaltet (ios_exec_as_write=false)"
+          fi
           mkdir -p ../support-device ../support-sim
 
       - name: Unpack iOS libffi
@@ -315,6 +330,7 @@ jobs:
           path: |
             probe-out/probe.log
             probe-out/probe.log.stdout
+            probe-out/probe-map.log
             probe-out/hs_err_pid*.log
             probe-out/Probe.app/Info.plist
 

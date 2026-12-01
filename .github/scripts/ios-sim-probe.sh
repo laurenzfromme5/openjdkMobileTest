@@ -15,6 +15,7 @@ LAUNCH_TIMEOUT="${LAUNCH_TIMEOUT:-300}"
 PROBE_JVM_OPTS="${PROBE_JVM_OPTS:-}"
 PROBE_MARKER="${PROBE_MARKER:-=== Probe beendet ===}"
 PROBE_DOC_LOG="${PROBE_DOC_LOG:-Documents/probe-stdout.log}"
+PROBE_MAP_LOG="${PROBE_MAP_LOG:-Documents/probe-map.log}"
 
 LIBSIM_A="$OUT_DIR/libsim.a"
 APP="$OUT_DIR/Probe.app"
@@ -189,6 +190,12 @@ dump_diagnostics() {
     ls -l "$DATA_DIR/Documents" 2>/dev/null
     echo "::endgroup::"
     cp "$DATA_DIR"/Documents/hs_err_pid*.log "$OUT_DIR"/ 2>/dev/null
+    if [ -f "$DATA_DIR/$PROBE_MAP_LOG" ]; then
+      echo "::group::Speicher-Karten im Container"
+      sed -n '1,120p' "$DATA_DIR/$PROBE_MAP_LOG"
+      echo "::endgroup::"
+      cp "$DATA_DIR/$PROBE_MAP_LOG" "$OUT_DIR/probe-map.log" 2>/dev/null
+    fi
     echo "::group::Crash-Reports und hs_err im Container"
     find "$DATA_DIR/Library/Logs" -maxdepth 3 -type f 2>/dev/null | sed -n '1,20p'
     find "$DATA_DIR" -maxdepth 3 -name 'hs_err_pid*.log' 2>/dev/null | while IFS= read -r f; do
@@ -214,14 +221,22 @@ DATA_DIR=$(xcrun simctl get_app_container "$UDID" "$SIM_BUNDLE_ID" data 2>/dev/n
 echo "Daten-Container: ${DATA_DIR:-unbekannt}"
 
 MARKER_SOURCE="$PROBE_LOG"
-if [ -n "$DATA_DIR" ] && [ -f "$DATA_DIR/$PROBE_DOC_LOG" ]; then
-  echo "::group::Sonden-Stdout aus dem Documents-Ordner"
-  cat "$DATA_DIR/$PROBE_DOC_LOG"
-  echo "::endgroup::"
-  cp "$DATA_DIR/$PROBE_DOC_LOG" "$PROBE_LOG.stdout"
-  MARKER_SOURCE="$DATA_DIR/$PROBE_DOC_LOG"
-else
-  echo "::warning::keine $PROBE_DOC_LOG im Container: die Sonde hat die stdout-Umleitung nicht erreicht" >&2
+if [ -n "$DATA_DIR" ]; then
+  if [ -f "$DATA_DIR/$PROBE_MAP_LOG" ]; then
+    echo "::group::Speicher-Karten des Ports"
+    cat "$DATA_DIR/$PROBE_MAP_LOG"
+    echo "::endgroup::"
+    cp "$DATA_DIR/$PROBE_MAP_LOG" "$OUT_DIR/probe-map.log"
+  fi
+  if [ -f "$DATA_DIR/$PROBE_DOC_LOG" ]; then
+    echo "::group::Sonden-Stdout aus dem Documents-Ordner"
+    cat "$DATA_DIR/$PROBE_DOC_LOG"
+    echo "::endgroup::"
+    cp "$DATA_DIR/$PROBE_DOC_LOG" "$PROBE_LOG.stdout"
+    MARKER_SOURCE="$DATA_DIR/$PROBE_DOC_LOG"
+  else
+    echo "::warning::keine $PROBE_DOC_LOG im Container: die Sonde hat die stdout-Umleitung nicht erreicht" >&2
+  fi
 fi
 
 if grep -qF -- "$PROBE_MARKER" "$MARKER_SOURCE" 2>/dev/null; then

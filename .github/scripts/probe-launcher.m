@@ -6,7 +6,7 @@
 
 extern void loadfunctions(void);
 
-enum { kMaxExtraVmOptions = 8 };
+enum { kMaxVmOptions = 12 };
 
 static void fail(const char *why) {
     fprintf(stderr, "[probe] FEHLER: %s\n", why);
@@ -36,7 +36,7 @@ static void mirror_stdout(void) {
 }
 
 static void add_option(JavaVMOption *options, int *numOptions, NSString *option) {
-    if (*numOptions > kMaxExtraVmOptions) {
+    if (*numOptions >= kMaxVmOptions) {
         fprintf(stderr, "[probe] keine VM-Optionsslots mehr frei, ignoriere %s\n", [option UTF8String]);
         return;
     }
@@ -55,7 +55,7 @@ int main(int argc, char *argv[]) {
 
     fprintf(stderr, "[probe] bundle=%s\n", [resourcePath UTF8String]);
 
-    JavaVMOption options[1 + kMaxExtraVmOptions] = { { NULL, NULL } };
+    JavaVMOption options[kMaxVmOptions] = { { NULL, NULL } };
     int numOptions = 0;
     add_option(options, &numOptions, classPathOption);
 
@@ -65,6 +65,9 @@ int main(int argc, char *argv[]) {
         NSString *errorFile = [gDocumentsDir stringByAppendingPathComponent:@"hs_err_pid%p.log"];
         add_option(options, &numOptions,
                    [NSString stringWithFormat:@"-XX:ErrorFile=%@", errorFile]);
+        NSString *mapLog = [gDocumentsDir stringByAppendingPathComponent:@"probe-map.log"];
+        add_option(options, &numOptions,
+                   [NSString stringWithFormat:@"-Xlog:os+map=trace:file=%@", mapLog]);
     }
 
     const char *extraOptions = getenv("PROBE_JVM_OPTS");
