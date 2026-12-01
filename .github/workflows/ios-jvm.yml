@@ -228,7 +228,9 @@ jobs:
   ios-sim-probe:
     name: Sonde ausfuehren (iOS-Simulator)
     needs: ios-jvm
-    if: ${{ inputs.run_probe && (needs.ios-jvm.result == 'success' || needs.ios-jvm.result == 'skipped') }}
+    # !cancelled() ist noetig: ohne diese Funktion gilt implizit success(), und das
+    # ist false, sobald ios-jvm wegen reuse_run_id selbst skipped ist
+    if: ${{ inputs.run_probe && !cancelled() && (needs.ios-jvm.result == 'success' || needs.ios-jvm.result == 'skipped') }}
     runs-on: macos-15
     timeout-minutes: 60
 
