@@ -19,15 +19,25 @@ on:
         description: 'Die Sonde auf einem iOS-Simulator ausfuehren'
         type: boolean
         default: true
+      build_device:
+        description: 'Zusaetzlich gegen iPhoneOS.sdk bauen (fur die Sonde nicht noetig)'
+        type: boolean
+        default: true
+      reuse_run_id:
+        description: 'Run-ID eines frueheren Laufs, dessen Simulator-Artefakt wiederverwendet wird; leer = neu bauen'
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ios-jvm-${{ github.ref }}
   cancel-in-progress: true
 
 env:
+  WANT_DEVICE: ${{ inputs.build_device }}
   IOS_SDK: /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk
   SIM_SDK: /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk
   DEVICE_CONF: ios-aarch64-zero-release
@@ -41,6 +51,7 @@ env:
 jobs:
   ios-jvm:
     name: libjvm.a (arm64, Zero)
+    if: ${{ inputs.reuse_run_id == '' }}
     runs-on: macos-15
     timeout-minutes: 180
 
@@ -93,6 +104,7 @@ jobs:
           mkdir -p ../support-device ../support-sim
 
       - name: Unpack iOS libffi
+        if: ${{ env.WANT_DEVICE == 'true' }}
         run: |
           curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o libffi-ios.zip "$LIBFFI_DEVICE_URL"
           unzip -q libffi-ios.zip -d support-device
@@ -102,6 +114,7 @@ jobs:
           echo "FFI_LIB_DEVICE=$PWD/support-device" >> "$GITHUB_ENV"
 
       - name: Configure for iPhoneOS
+        if: ${{ env.WANT_DEVICE == 'true' }}
         working-directory: mobile
         run: |
           bash ./configure \
@@ -114,6 +127,7 @@ jobs:
             --with-cups-include="$(xcrun --sdk macosx --show-sdk-path)/usr/include"
 
       - name: Build static image for iPhoneOS
+        if: ${{ env.WANT_DEVICE == 'true' }}
         working-directory: mobile
         run: make LOG=info CONF="$DEVICE_CONF" static-libs-image
 
@@ -167,6 +181,7 @@ jobs:
         working-directory: mobile
         env:
           BUILD_SIMULATOR: ${{ inputs.build_simulator }}
+          BUILD_DEVICE: ${{ inputs.build_device }}
         run: |
           rm -rf ../stage
           stage() {
@@ -175,8 +190,14 @@ jobs:
             cp -R "build/$1/jdk/include" "../stage/$2/include"
             cp -R "build/$1/jdk/modules/java.base" "../stage/$2/modules/java.base"
           }
-          stage "$DEVICE_CONF" device
+          if [ "$BUILD_DEVICE" = "true" ]; then
+            stage "$DEVICE_CONF" device
+          fi
           if [ "$BUILD_SIMULATOR" = "true" ]; then
+            if [ ! -d "build/$SIM_CONF/images/static-libs" ]; then
+              echo "::error::Simulator-Bau wurde uebersprungen, die Sonde braucht ihn aber" >&2
+              exit 1
+            fi
             stage "$SIM_CONF" sim
             mkdir -p ../stage/sim/libffi
             cp "$FFI_LIB_SIM_A" ../stage/sim/libffi/libffi.a
@@ -185,6 +206,7 @@ jobs:
           du -sh ../stage/*
 
       - name: Upload iPhoneOS build
+        if: ${{ env.WANT_DEVICE == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: libjvm-ios-device
@@ -201,13 +223,14 @@ jobs:
 
   ios-sim-probe:
     name: Sonde ausfuehren (iOS-Simulator)
-    if: ${{ inputs.run_probe }}
     needs: ios-jvm
+    if: ${{ inputs.run_probe && (needs.ios-jvm.result == 'success' || needs.ios-jvm.result == 'skipped') }}
     runs-on: macos-15
     timeout-minutes: 60
 
     steps:
       - name: Require simulator build
+        if: ${{ inputs.reuse_run_id == '' }}
         env:
           BUILD_SIMULATOR: ${{ inputs.build_simulator }}
         run: |
@@ -239,16 +262,25 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: libjvm-ios-simulator
+          run-id: ${{ inputs.reuse_run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           path: sim-build
 
       - name: Inspect downloaded layout
         run: |
+          echo "Artefaktquelle: Run ${REUSE_RUN_ID:-$GITHUB_RUN_ID}"
           echo "::group::Struktur"
           find sim-build -maxdepth 6 | sed -n '1,80p'
           echo "::endgroup::"
           echo "::group::Archive"
           find sim-build -name '*.a' -exec du -h {} +
           echo "::endgroup::"
+          if ! find sim-build -name libffi.a | grep -q .; then
+            echo "::error::dieses Artefakt enthaelt kein libffi.a (Schema aepter als der Build, das die Sonde mitliefert) - einmal ohne reuse_run_id bauen" >&2
+            exit 1
+          fi
+        env:
+          REUSE_RUN_ID: ${{ inputs.reuse_run_id }}
 
       - name: Run probe on the iOS simulator
         env:

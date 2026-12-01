@@ -45,3 +45,6 @@ bin/
 ### Upstream-Quellen (Klone, nicht im Repo) ###
 vendor/
 out/
+
+### Nur lokal, nie ins Repo ###
+HANDOVER.md
