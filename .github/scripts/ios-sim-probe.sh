@@ -185,6 +185,10 @@ dump_diagnostics() {
   done
   echo "::endgroup::"
   if [ -n "$DATA_DIR" ] && [ -d "$DATA_DIR" ]; then
+    echo "::group::Documents der Sonde"
+    ls -l "$DATA_DIR/Documents" 2>/dev/null
+    echo "::endgroup::"
+    cp "$DATA_DIR"/Documents/hs_err_pid*.log "$OUT_DIR"/ 2>/dev/null
     echo "::group::Crash-Reports und hs_err im Container"
     find "$DATA_DIR/Library/Logs" -maxdepth 3 -type f 2>/dev/null | sed -n '1,20p'
     find "$DATA_DIR" -maxdepth 3 -name 'hs_err_pid*.log' 2>/dev/null | while IFS= read -r f; do

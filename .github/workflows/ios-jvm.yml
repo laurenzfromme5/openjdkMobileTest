@@ -309,6 +309,7 @@ jobs:
           path: |
             probe-out/probe.log
             probe-out/probe.log.stdout
+            probe-out/hs_err_pid*.log
             probe-out/Probe.app/Info.plist
 
       - name: Simulator diagnostics

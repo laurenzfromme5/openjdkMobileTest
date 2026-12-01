@@ -17,19 +17,31 @@ static void fail(const char *why) {
 // stdout in den Documents-Ordner umlenken: ueber einen von aussen geoeffneten
 // PTy geht bei einem fruehen Prozesstod leicht etwas verloren, die Datei im
 // Container bleibt erhalten und ist nach dem Lauf per simctl lesbar.
+static NSString *gDocumentsDir = nil;
+
 static void mirror_stdout(void) {
     NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     if ([paths count] == 0) {
         fprintf(stderr, "[probe] kein Documents-Ordner, stdout bleibt auf der Konsole\n");
         return;
     }
-    NSString *logPath = [paths[0] stringByAppendingPathComponent:@"probe-stdout.log"];
+    gDocumentsDir = paths[0];
+    NSString *logPath = [gDocumentsDir stringByAppendingPathComponent:@"probe-stdout.log"];
     if (freopen([logPath UTF8String], "w", stdout) != NULL) {
         setvbuf(stdout, NULL, _IONBF, 0);
         fprintf(stderr, "[probe] stdout -> %s\n", [logPath UTF8String]);
     } else {
         fprintf(stderr, "[probe] freopen fehlgeschlagen fuer %s\n", [logPath UTF8String]);
     }
+}
+
+static void add_option(JavaVMOption *options, int *numOptions, NSString *option) {
+    if (*numOptions > kMaxExtraVmOptions) {
+        fprintf(stderr, "[probe] keine VM-Optionsslots mehr frei, ignoriere %s\n", [option UTF8String]);
+        return;
+    }
+    options[(*numOptions)++].optionString = strdup([option UTF8String]);
+    fprintf(stderr, "[probe] vm-option=%s\n", [option UTF8String]);
 }
 
 int main(int argc, char *argv[]) {
@@ -42,24 +54,25 @@ int main(int argc, char *argv[]) {
     NSString *classPathOption = [NSString stringWithFormat:@"-Djava.class.path=%@", jar];
 
     fprintf(stderr, "[probe] bundle=%s\n", [resourcePath UTF8String]);
-    fprintf(stderr, "[probe] %s\n", [classPathOption UTF8String]);
 
     JavaVMOption options[1 + kMaxExtraVmOptions];
     int numOptions = 0;
-    options[numOptions++].optionString = strdup([classPathOption UTF8String]);
+    add_option(options, &numOptions, classPathOption);
+
+    // hs_err landet im Documents-Ordner: das Arbeitsverzeichnis einer iOS-App ist
+    // nicht beschreibbar, damit ware ein Crash der VM sonst nirgends nachweisbar.
+    if (gDocumentsDir != nil) {
+        NSString *errorFile = [gDocumentsDir stringByAppendingPathComponent:@"hs_err_pid%p.log"];
+        add_option(options, &numOptions,
+                   [NSString stringWithFormat:@"-XX:ErrorFile=%@", errorFile]);
+    }
 
     const char *extraOptions = getenv("PROBE_JVM_OPTS");
     if (extraOptions != NULL && extraOptions[0] != '\0') {
         char *copy = strdup(extraOptions);
         char *save = NULL;
         for (char *tok = strtok_r(copy, " \t", &save); tok != NULL; tok = strtok_r(NULL, " \t", &save)) {
-            if (numOptions > kMaxExtraVmOptions) {
-                fprintf(stderr, "[probe] PROBE_JVM_OPTS: mehr als %d Optionen, Rest ignoriert\n",
-                        kMaxExtraVmOptions);
-                break;
-            }
-            options[numOptions++].optionString = strdup(tok);
-            fprintf(stderr, "[probe] vm-option=%s\n", tok);
+            add_option(options, &numOptions, [NSString stringWithUTF8String:tok]);
         }
         free(copy);
     }
