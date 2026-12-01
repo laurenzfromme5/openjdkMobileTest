@@ -105,6 +105,12 @@ jobs:
           grep -n -e thread_wx_enable_write_impl -e _jit_exec_enabled -e DefaultWXWriteMode \
             src/hotspot/os_cpu/bsd_zero/os_bsd_zero.cpp \
             src/hotspot/os_cpu/bsd_zero/os_bsd_zero_macos_wx.cpp
+          sed -i '' 's|^#ifndef __BIONIC__$|#if !defined(__BIONIC__) \&\& !defined(__IOS__)|' src/hotspot/share/classfile/classLoader.cpp
+          if ! grep -q 'defined(__BIONIC__) && !defined(__IOS__)' src/hotspot/share/classfile/classLoader.cpp; then
+            echo "::error::classLoader.cpp nutzt weiterhin dlsym fuer JIMAGE_Open; iOS muss direkte Adressen nehmen wie Android" >&2
+            exit 1
+          fi
+          grep -n -B2 -A6 'void ClassLoader::load_jimage_library' src/hotspot/share/classfile/classLoader.cpp
           mkdir -p ../support-device ../support-sim
 
       - name: Unpack iOS libffi

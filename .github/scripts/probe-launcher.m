@@ -55,7 +55,7 @@ int main(int argc, char *argv[]) {
 
     fprintf(stderr, "[probe] bundle=%s\n", [resourcePath UTF8String]);
 
-    JavaVMOption options[1 + kMaxExtraVmOptions];
+    JavaVMOption options[1 + kMaxExtraVmOptions] = { { NULL, NULL } };
     int numOptions = 0;
     add_option(options, &numOptions, classPathOption);
 
@@ -77,7 +77,7 @@ int main(int argc, char *argv[]) {
         free(copy);
     }
 
-    JavaVMInitArgs vm_args;
+    JavaVMInitArgs vm_args = { 0 };
     vm_args.version = JNI_VERSION_1_8;
     vm_args.nOptions = numOptions;
     vm_args.options = options;
