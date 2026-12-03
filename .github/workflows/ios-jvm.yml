@@ -52,7 +52,6 @@ env:
   SIM_CONF: iossim-aarch64-zero-release
   IOS_MIN_VERSION: '18.2'
   SIM_BUNDLE_ID: org.openjdk.mobile.probe
-  SYMBOL_KEEPER_URL: https://raw.githubusercontent.com/openjdk-mobile/ios-tools/main/openjdk-ext/src/hotspot/symbol_keeper.cpp
   LIBFFI_DEVICE_URL: https://github.com/openjdk-mobile/ios-tools/releases/download/libffi-build/libffi-ios.zip
   LIBFFI_SIM_URL: https://github.com/openjdk-mobile/ios-tools/releases/download/libffi-build/libffi-ios-sim.zip
 
@@ -87,12 +86,6 @@ jobs:
           git fetch --depth 1 origin "$MOBILE_REF"
           git checkout --force FETCH_HEAD
           git log -1 --oneline
-          curl -fsSL "$SYMBOL_KEEPER_URL" -o src/hotspot/os/bsd/symbol_keeper.cpp
-          sed -i '' '/fchmodatNoFollowSupported0/d' src/hotspot/os/bsd/symbol_keeper.cpp
-          if grep -q 'fchmodatNoFollowSupported0' src/hotspot/os/bsd/symbol_keeper.cpp; then
-            echo "::error::symbol_keeper.cpp enthaelt weiterhin das nicht existente JNI-Symbol" >&2
-            exit 1
-          fi
           cat > src/hotspot/os_cpu/bsd_zero/os_bsd_zero_macos_wx.cpp <<'EOF'
           #include "runtime/os.hpp"
           #include "utilities/macros.hpp"
@@ -110,12 +103,6 @@ jobs:
           grep -n -e thread_wx_enable_write_impl -e _jit_exec_enabled -e DefaultWXWriteMode \
             src/hotspot/os_cpu/bsd_zero/os_bsd_zero.cpp \
             src/hotspot/os_cpu/bsd_zero/os_bsd_zero_macos_wx.cpp
-          sed -i '' 's|^#ifndef __BIONIC__$|#if !defined(__BIONIC__) \&\& !defined(__IOS__)|' src/hotspot/share/classfile/classLoader.cpp
-          if ! grep -q 'defined(__BIONIC__) && !defined(__IOS__)' src/hotspot/share/classfile/classLoader.cpp; then
-            echo "::error::classLoader.cpp nutzt weiterhin dlsym fuer JIMAGE_Open; iOS muss direkte Adressen nehmen wie Android" >&2
-            exit 1
-          fi
-          grep -n -B2 -A6 'void ClassLoader::load_jimage_library' src/hotspot/share/classfile/classLoader.cpp
           if [ "$IOS_EXEC_AS_WRITE" = "true" ]; then
             perl -0777 -pi -e 's{(bool os::pd_commit_memory\(char\* addr, size_t size, bool exec\) \{\n)}{$1#ifdef __IOS__\n  exec = false;\n#endif\n}' src/hotspot/os/bsd/os_bsd.cpp
             if ! grep -A4 'bool os::pd_commit_memory(char\* addr, size_t size, bool exec) {' src/hotspot/os/bsd/os_bsd.cpp | grep -q 'exec = false;'; then
@@ -330,7 +317,7 @@ jobs:
           path: |
             probe-out/probe.log
             probe-out/probe.log.stdout
-            probe-out/probe-map.log
+            probe-out/keeper-symbols.txt
             probe-out/hs_err_pid*.log
             probe-out/Probe.app/Info.plist
 

@@ -4,7 +4,7 @@
 #include <string.h>
 #include "jni.h"
 
-extern void loadfunctions(void);
+extern void load_functions(void);
 
 enum { kMaxVmOptions = 12 };
 
@@ -65,9 +65,6 @@ int main(int argc, char *argv[]) {
         NSString *errorFile = [gDocumentsDir stringByAppendingPathComponent:@"hs_err_pid%p.log"];
         add_option(options, &numOptions,
                    [NSString stringWithFormat:@"-XX:ErrorFile=%@", errorFile]);
-        NSString *mapLog = [gDocumentsDir stringByAppendingPathComponent:@"probe-map.log"];
-        add_option(options, &numOptions,
-                   [NSString stringWithFormat:@"-Xlog:os+map=trace:file=%@", mapLog]);
     }
 
     const char *extraOptions = getenv("PROBE_JVM_OPTS");
@@ -86,8 +83,8 @@ int main(int argc, char *argv[]) {
     vm_args.options = options;
     vm_args.ignoreUnrecognized = JNI_FALSE;
 
-    fprintf(stderr, "[probe] loadfunctions\n");
-    loadfunctions();
+    fprintf(stderr, "[probe] load_functions\n");
+    load_functions();
 
     fprintf(stderr, "[probe] JNI_CreateJavaVM\n");
     JavaVM *jvm;

@@ -15,7 +15,6 @@ LAUNCH_TIMEOUT="${LAUNCH_TIMEOUT:-300}"
 PROBE_JVM_OPTS="${PROBE_JVM_OPTS:-}"
 PROBE_MARKER="${PROBE_MARKER:-=== Probe beendet ===}"
 PROBE_DOC_LOG="${PROBE_DOC_LOG:-Documents/probe-stdout.log}"
-PROBE_MAP_LOG="${PROBE_MAP_LOG:-Documents/probe-map.log}"
 
 LIBSIM_A="$OUT_DIR/libsim.a"
 APP="$OUT_DIR/Probe.app"
@@ -84,10 +83,42 @@ mkdir -p "$OUT_DIR"
 rm -rf "$APP"
 mkdir -p "$APP/lib/modules"
 
-libtool -static -o "$LIBSIM_A" \
-  "$JVM_A" "$LIBFFI_SIM_A" \
+KEEPER_CPP="$OUT_DIR/symbol_keeper.cpp"
+KEEPER_O="$OUT_DIR/symbol_keeper.o"
+KEEPER_TXT="$OUT_DIR/keeper-symbols.txt"
+
+nm -gU "$JVM_A" "$LIBJAVA_A" "$LIBZIP_A" "$LIBNET_A" "$LIBNIO_A" "$LIBJIMAGE_A" |
+  awk '$2 == "T" && $3 ~ /^_(Java_|JNI_OnLoad_|JIMAGE_|JDK_)/ {print $3}' |
+  sed 's/^_//' | sort -u > "$KEEPER_TXT"
+if [ ! -s "$KEEPER_TXT" ]; then
+  echo "::error::keine JNI- oder JDK-Symbole in den Archiven gefunden; Symbolhalter kann nicht erzeugt werden" >&2
+  exit 1
+fi
+
+{
+  echo '#include <stdio.h>'
+  echo
+  sed 's/^/extern void* /; s/$/;/' "$KEEPER_TXT"
+  echo
+  echo '__attribute__((used)) static void* symbol_keeper[] = {'
+  sed 's/^/  (void*)\&/; s/$/,/' "$KEEPER_TXT"
+  echo '};'
+  echo
+  echo 'extern "C" void load_functions(void) {'
+  echo '  fprintf(stderr, "Symbolhalter: %zu Eintraege\n", sizeof(symbol_keeper) / sizeof(symbol_keeper[0]));'
+  echo '}'
+} > "$KEEPER_CPP"
+
+xcrun --sdk iphonesimulator clang \
+  -target arm64-apple-ios-simulator \
+  -mios-simulator-version-min="$MIN_OS" \
+  -isysroot "$SDK_PATH" \
+  -O2 -c "$KEEPER_CPP" -o "$KEEPER_O"
+
+libtool -static -no_warning_for_no_symbols -o "$LIBSIM_A" \
+  "$KEEPER_O" "$JVM_A" "$LIBFFI_SIM_A" \
   "$LIBJAVA_A" "$LIBZIP_A" "$LIBNET_A" "$LIBNIO_A" "$LIBJIMAGE_A"
-echo "libsim.a: $(du -h "$LIBSIM_A" | cut -f1)"
+echo "libsim.a: $(du -h "$LIBSIM_A" | cut -f1), Symbolhalter: $(wc -l < "$KEEPER_TXT" | tr -d ' ') Eintraege"
 
 if [ -d "$INCLUDE_DIR/ios" ]; then
   cp "$INCLUDE_DIR"/ios/*.h "$INCLUDE_DIR"/
@@ -190,12 +221,6 @@ dump_diagnostics() {
     ls -l "$DATA_DIR/Documents" 2>/dev/null
     echo "::endgroup::"
     cp "$DATA_DIR"/Documents/hs_err_pid*.log "$OUT_DIR"/ 2>/dev/null
-    if [ -f "$DATA_DIR/$PROBE_MAP_LOG" ]; then
-      echo "::group::Speicher-Karten im Container"
-      sed -n '1,120p' "$DATA_DIR/$PROBE_MAP_LOG"
-      echo "::endgroup::"
-      cp "$DATA_DIR/$PROBE_MAP_LOG" "$OUT_DIR/probe-map.log" 2>/dev/null
-    fi
     echo "::group::Crash-Reports und hs_err im Container"
     find "$DATA_DIR/Library/Logs" -maxdepth 3 -type f 2>/dev/null | sed -n '1,20p'
     find "$DATA_DIR" -maxdepth 3 -name 'hs_err_pid*.log' 2>/dev/null | while IFS= read -r f; do
@@ -222,12 +247,6 @@ echo "Daten-Container: ${DATA_DIR:-unbekannt}"
 
 MARKER_SOURCE="$PROBE_LOG"
 if [ -n "$DATA_DIR" ]; then
-  if [ -f "$DATA_DIR/$PROBE_MAP_LOG" ]; then
-    echo "::group::Speicher-Karten des Ports"
-    cat "$DATA_DIR/$PROBE_MAP_LOG"
-    echo "::endgroup::"
-    cp "$DATA_DIR/$PROBE_MAP_LOG" "$OUT_DIR/probe-map.log"
-  fi
   if [ -f "$DATA_DIR/$PROBE_DOC_LOG" ]; then
     echo "::group::Sonden-Stdout aus dem Documents-Ordner"
     cat "$DATA_DIR/$PROBE_DOC_LOG"
